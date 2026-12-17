@@ -23,6 +23,11 @@ create table if not exists public.conteos (
   creado_en timestamptz not null default now()
 );
 
+-- Migración segura para la tabla creada por la versión inicial del proyecto.
+-- Los conteos históricos quedan con usuario_id NULL; los nuevos se validan contra auth.uid().
+alter table public.conteos
+  add column if not exists usuario_id uuid references auth.users(id) on delete restrict;
+
 create index if not exists conteos_codigo_idx on public.conteos(codigo_barras);
 create index if not exists conteos_usuario_idx on public.conteos(usuario_id);
 create index if not exists conteos_fecha_idx on public.conteos(creado_en desc);
@@ -65,6 +70,10 @@ drop policy if exists catalog_update on public.productos;
 drop policy if exists supervisor_insert_products on public.productos;
 drop policy if exists supervisor_update_products on public.productos;
 drop policy if exists operators_insert_counts on public.conteos;
+-- Retirar también los nombres usados por el esquema inicial; las políticas permisivas
+-- se combinan con OR y, si quedan activas, anularían el aislamiento por usuario.
+drop policy if exists counts_read on public.conteos;
+drop policy if exists counts_insert on public.conteos;
 drop policy if exists supervisor_read_counts on public.conteos;
 drop policy if exists supervisor_delete_counts on public.conteos;
 
