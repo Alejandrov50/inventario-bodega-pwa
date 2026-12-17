@@ -30,19 +30,19 @@
         if (identified) void boot();
       }
     })();
-    supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       authUserId = session?.user.id || '';
       if (!session) { identified = false; operator = ''; }
     });
     const online = () => void syncQueue(s=>status=s);
     window.addEventListener('online',online);
     lastSyncTimer = window.setInterval(()=>void syncQueue(s=>status=s),3000);
-    return () => { window.removeEventListener('online',online); if(lastSyncTimer) clearInterval(lastSyncTimer); stopScanner(); wakeLock?.release(); };
+    return () => { subscription.unsubscribe(); window.removeEventListener('online',online); if(lastSyncTimer) clearInterval(lastSyncTimer); stopScanner(); wakeLock?.release(); };
   });
   async function boot() {
     if (!identified) return;
     catalog = await loadCatalog();
-    const rows = await pendingEvents(); localTotal = rows.reduce((n,r)=>n+r.cantidad,0);
+    const rows = await pendingEvents(); localTotal = rows.filter(r=>r.usuario_id===authUserId).reduce((n,r)=>n+r.cantidad,0);
     void syncQueue(s=>status=s);
   }
   async function loginOperator() {
@@ -57,7 +57,7 @@
     identified = true; void boot();
   }
   async function logoutOperator() {
-    if ((await pendingEvents()).length) { alert('Hay conteos pendientes. Sincroniza antes de cerrar sesión.'); return; }
+    if ((await pendingEvents()).some(row=>row.usuario_id===authUserId)) { alert('Hay conteos pendientes de esta cuenta. Conéctate y sincroniza antes de cerrar sesión.'); return; }
     await supabase.auth.signOut(); identified = false; authUserId = ''; operator = '';
   }
   async function registerCode(raw:string, manual=false) {
