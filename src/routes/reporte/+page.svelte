@@ -25,6 +25,7 @@
     session=true;isSupervisor=true;message='Sesión de supervisor iniciada.';await refresh();
   }
   async function importFile(event:Event) {
+    if(!isSupervisor) { message='Acceso denegado.'; return; }
     const file=(event.currentTarget as HTMLInputElement).files?.[0]; if(!file)return;
     const XLSX=await import('xlsx'); const data=await file.arrayBuffer();
     const wb=XLSX.read(data,{type:'array'}); const sheet=wb.Sheets[wb.SheetNames[0]];
@@ -39,11 +40,13 @@
     message=error?error.message:`Catálogo actualizado: ${normalized.length} productos.`; await refresh();
   }
   async function exportExcel() {
+    if(!isSupervisor) return;
     const XLSX=await import('xlsx'); const ws=XLSX.utils.json_to_sheet(rows);
     const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Inventario');
     XLSX.writeFile(wb,`reporte-inventario-${new Date().toISOString().slice(0,10)}.xlsx`);
   }
   async function exportCSV() {
+    if(!isSupervisor) return;
     const XLSX=await import('xlsx'); const ws=XLSX.utils.json_to_sheet(rows);
     const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Inventario');
     XLSX.writeFile(wb,`reporte-inventario-${new Date().toISOString().slice(0,10)}.csv`);
@@ -56,7 +59,7 @@
   $: total=rows.reduce((n,r)=>n+r.total_contado,0);
 </script>
 <main class="mx-auto min-h-screen max-w-5xl p-4 sm:p-8">
-  <header class="flex items-center justify-between"><div><a href="/" class="text-sm font-semibold text-blue-700">← Volver al conteo</a><h1 class="mt-2 text-3xl font-black">Panel supervisor</h1></div><button class="rounded-xl bg-slate-900 px-4 py-3 font-bold text-white" onclick={()=>void refresh()}>↻ Actualizar</button></header>
+  <header class="flex items-center justify-between"><div><a href="/" class="text-sm font-semibold text-blue-700">← Volver al conteo</a><h1 class="mt-2 text-3xl font-black">Panel supervisor</h1></div>{#if isSupervisor}<button class="rounded-xl bg-slate-900 px-4 py-3 font-bold text-white" onclick={()=>void refresh()}>↻ Actualizar</button>{/if}</header>
   {#if message}<p class="my-4 rounded-xl bg-blue-50 p-3 text-sm text-blue-900">{message}</p>{/if}
   {#if checking}
     <p class="mt-8 text-slate-500">Verificando permisos…</p>
