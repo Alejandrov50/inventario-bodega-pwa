@@ -10,6 +10,6 @@ export const supabase = createClient(PUBLIC_SUPABASE_URL, PUBLIC_SUPABASE_ANON_K
 });
 export type Product = { codigo_barras:string; nombre:string; categoria:string|null; stock_teorico:number };
 export type CountEvent = {
-  evento_id:string; codigo_barras:string; cantidad:number; operario:string; pasillo_zona:string;
+  evento_id:string; usuario_id:string; codigo_barras:string; cantidad:number; operario:string; pasillo_zona:string;
   creado_en:string;
 };
