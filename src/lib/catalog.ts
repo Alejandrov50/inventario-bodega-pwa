@@ -6,9 +6,9 @@ export async function loadCatalog():Promise<Map<string,Product>> {
   if (cached) {
     try { map = new Map((JSON.parse(cached) as Product[]).map(p=>[p.codigo_barras,p])); } catch { localStorage.removeItem(KEY); }
   }
-  const {data,error} = await supabase.from('productos').select('codigo_barras,nombre,categoria,stock_teorico');
+  const {data,error} = await supabase.from('catalogo_operario').select('codigo_barras,nombre,categoria');
   if (!error && data) {
-    map = new Map((data as Product[]).map(p=>[p.codigo_barras,p]));
+    map = new Map((data as Omit<Product,'stock_teorico'>[]).map(p=>[p.codigo_barras,{...p,stock_teorico:0}]));
     localStorage.setItem(KEY,JSON.stringify([...map.values()]));
   }
   return map;
