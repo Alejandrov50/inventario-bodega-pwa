@@ -27,8 +27,12 @@ create index if not exists conteos_codigo_idx on public.conteos(codigo_barras);
 create index if not exists conteos_usuario_idx on public.conteos(usuario_id);
 create index if not exists conteos_fecha_idx on public.conteos(creado_en desc);
 
+create or replace view public.catalogo_operario
+as
+select codigo_barras, nombre, categoria
+from public.productos;
+
 create or replace view public.reporte_final_inventario
-with (security_invoker = true)
 as
 select
   coalesce(p.codigo_barras, c.codigo_barras) as codigo_barras,
@@ -41,7 +45,8 @@ full outer join (
   select codigo_barras, sum(cantidad)::bigint as total_contado
   from public.conteos
   group by codigo_barras
-) c on c.codigo_barras = p.codigo_barras;
+) c on c.codigo_barras = p.codigo_barras
+where (select auth.jwt()->'app_metadata'->>'role') = 'supervisor';
 
 alter table public.productos enable row level security;
 alter table public.conteos enable row level security;
@@ -50,8 +55,11 @@ alter table public.conteos enable row level security;
 revoke all on public.productos from anon, authenticated;
 revoke all on public.conteos from anon, authenticated;
 revoke all on public.reporte_final_inventario from anon, authenticated;
+revoke all on public.catalogo_operario from anon, authenticated;
 
 drop policy if exists catalog_read on public.productos;
+drop policy if exists catalog_read_authenticated on public.productos;
+drop policy if exists supervisor_read_products on public.productos;
 drop policy if exists catalog_upsert on public.productos;
 drop policy if exists catalog_update on public.productos;
 drop policy if exists supervisor_insert_products on public.productos;
@@ -60,11 +68,11 @@ drop policy if exists operators_insert_counts on public.conteos;
 drop policy if exists supervisor_read_counts on public.conteos;
 drop policy if exists supervisor_delete_counts on public.conteos;
 
--- Catálogo visible para usuarios autenticados (necesario para escanear).
-grant select on public.productos to authenticated;
-create policy catalog_read_authenticated
+-- Los operarios solo ven campos públicos del catálogo, nunca el stock teórico.
+grant select on public.catalogo_operario to authenticated;
+create policy supervisor_read_products
 on public.productos for select to authenticated
-using (true);
+using ((select auth.jwt()->'app_metadata'->>'role') = 'supervisor');
 
 -- Solo supervisor puede importar/modificar catálogo.
 grant insert, update on public.productos to authenticated;
@@ -97,8 +105,8 @@ create policy supervisor_delete_counts
 on public.conteos for delete to authenticated
 using ((select auth.jwt()->'app_metadata'->>'role') = 'supervisor');
 
--- Vista disponible únicamente a autenticados; las tablas subyacentes
--- siguen aplicando RLS por security_invoker.
+-- La vista de reporte es de lectura para autenticados, pero su WHERE
+-- valida el rol supervisor y solo devuelve filas para ese rol.
 grant select on public.reporte_final_inventario to authenticated;
 
 create or replace function public.reiniciar_conteo()
