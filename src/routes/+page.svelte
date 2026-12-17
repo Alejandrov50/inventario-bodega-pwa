@@ -73,7 +73,7 @@
   }
   async function addCount(code:string, amount:number) {
     if(!Number.isInteger(amount)||amount<1||amount>100000) return;
-    const event:CountEvent={evento_id:crypto.randomUUID(),usuario_id:authUserId,codigo_barras:code,cantidad:amount,operario,
+    const event:CountEvent={evento_id:crypto.randomUUID(),usuario_id:authUserId,codigo_barras:code,cantidad:amount,operario:operator,
       pasillo_zona:zone,creado_en:new Date().toISOString()};
     // UI optimista: el contador se actualiza antes de esperar a Supabase.
     currentCode=code; currentName=catalog.get(code)?.nombre || '⚠️ Producto no registrado';
