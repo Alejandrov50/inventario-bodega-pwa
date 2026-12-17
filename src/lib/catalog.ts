@@ -1,5 +1,5 @@
 import { supabase, type Product } from './supabase';
-const KEY = 'inventario-catalogo-v1';
+const KEY = 'inventario-catalogo-operario-v2';
 export async function loadCatalog():Promise<Map<string,Product>> {
   const cached = localStorage.getItem(KEY);
   let map = new Map<string,Product>();
