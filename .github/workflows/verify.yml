@@ -1,0 +1,26 @@
+name: Verify PWA
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [feature/authenticated-operators]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install
+      - name: Svelte and TypeScript checks
+        run: npm run check
+        env:
+          PUBLIC_SUPABASE_URL: https://example.supabase.co
+          PUBLIC_SUPABASE_ANON_KEY: test-publishable-key
+      - name: Production build
+        run: npm run build
+        env:
+          PUBLIC_SUPABASE_URL: https://example.supabase.co
+          PUBLIC_SUPABASE_ANON_KEY: test-publishable-key
