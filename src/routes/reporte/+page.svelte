@@ -3,24 +3,29 @@
   import { supabase } from '$lib/supabase';
   type ReportRow={codigo_barras:string;nombre:string;stock_sistema:number;total_contado:number;diferencia:number};
   let rows:ReportRow[]=[]; let loading=false; let message=''; let adminEmail=''; let adminPassword='';
-  let session=false; let confirmReset=false; let resetPhrase='';
+  let session=false; let isSupervisor=false; let checking=true; let confirmReset=false; let resetPhrase='';
   async function refresh() {
     loading=true;
+    if (!isSupervisor) { loading=false; rows=[]; return; }
     const {data,error}=await supabase.from('reporte_final_inventario').select('*').order('nombre');
     if(error) message=error.message; else rows=(data||[]) as ReportRow[];
     loading=false;
   }
   onMount(()=>{
-    void supabase.auth.getSession().then(({data})=>{session=!!data.session;});
-    void refresh();
-    const channel=supabase.channel('reporte-conteos').on('postgres_changes',{event:'*',schema:'public',table:'conteos'},()=>void refresh()).subscribe();
-    return ()=>{void supabase.removeChannel(channel);};
+    void (async()=>{const {data:{session:current}}=await supabase.auth.getSession(); session=!!current; isSupervisor=current?.user.app_metadata?.role==='supervisor'; checking=false; if(isSupervisor) void refresh();})();
+    const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,current)=>{session=!!current;isSupervisor=current?.user.app_metadata?.role==='supervisor';if(isSupervisor)void refresh();else rows=[];});
+    const channel=supabase.channel('reporte-conteos').on('postgres_changes',{event:'*',schema:'public',table:'conteos'},()=>{if(isSupervisor)void refresh();}).subscribe();
+    return ()=>{subscription.unsubscribe();void supabase.removeChannel(channel);};
   });
   async function login() {
     const {error}=await supabase.auth.signInWithPassword({email:adminEmail,password:adminPassword});
-    if(error) message=error.message; else {session=true;message='Sesión iniciada.';}
+    if(error) {message=error.message;return;}
+    const {data:{user}}=await supabase.auth.getUser();
+    if(user?.app_metadata?.role!=='supervisor') {await supabase.auth.signOut();message='Esta cuenta no tiene permisos de supervisor.';return;}
+    session=true;isSupervisor=true;message='Sesión de supervisor iniciada.';await refresh();
   }
   async function importFile(event:Event) {
+    if(!isSupervisor) { message='Acceso denegado.'; return; }
     const file=(event.currentTarget as HTMLInputElement).files?.[0]; if(!file)return;
     const XLSX=await import('xlsx'); const data=await file.arrayBuffer();
     const wb=XLSX.read(data,{type:'array'}); const sheet=wb.Sheets[wb.SheetNames[0]];
@@ -35,25 +40,38 @@
     message=error?error.message:`Catálogo actualizado: ${normalized.length} productos.`; await refresh();
   }
   async function exportExcel() {
+    if(!isSupervisor) return;
     const XLSX=await import('xlsx'); const ws=XLSX.utils.json_to_sheet(rows);
     const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Inventario');
     XLSX.writeFile(wb,`reporte-inventario-${new Date().toISOString().slice(0,10)}.xlsx`);
   }
   async function exportCSV() {
+    if(!isSupervisor) return;
     const XLSX=await import('xlsx'); const ws=XLSX.utils.json_to_sheet(rows);
     const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Inventario');
     XLSX.writeFile(wb,`reporte-inventario-${new Date().toISOString().slice(0,10)}.csv`);
   }
   async function resetInventory() {
-    if(resetPhrase!=='REINICIAR')return;
+    if(!isSupervisor||resetPhrase!=='REINICIAR')return;
     const {error}=await supabase.rpc('reiniciar_conteo');
     message=error?error.message:'Conteo reiniciado.';confirmReset=false;resetPhrase='';await refresh();
   }
   $: total=rows.reduce((n,r)=>n+r.total_contado,0);
 </script>
 <main class="mx-auto min-h-screen max-w-5xl p-4 sm:p-8">
-  <header class="flex items-center justify-between"><div><a href="/" class="text-sm font-semibold text-blue-700">← Volver al conteo</a><h1 class="mt-2 text-3xl font-black">Panel supervisor</h1></div><button class="rounded-xl bg-slate-900 px-4 py-3 font-bold text-white" onclick={()=>void refresh()}>↻ Actualizar</button></header>
+  <header class="flex items-center justify-between"><div><a href="/" class="text-sm font-semibold text-blue-700">← Volver al conteo</a><h1 class="mt-2 text-3xl font-black">Panel supervisor</h1></div>{#if isSupervisor}<button class="rounded-xl bg-slate-900 px-4 py-3 font-bold text-white" onclick={()=>void refresh()}>↻ Actualizar</button>{/if}</header>
   {#if message}<p class="my-4 rounded-xl bg-blue-50 p-3 text-sm text-blue-900">{message}</p>{/if}
+  {#if checking}
+    <p class="mt-8 text-slate-500">Verificando permisos…</p>
+  {:else if !isSupervisor}
+    <section class="mx-auto mt-8 max-w-md rounded-2xl bg-white p-6 shadow-sm">
+      <h2 class="text-xl font-black">Acceso exclusivo del supervisor</h2>
+      <p class="mt-2 text-sm text-slate-500">Inicia sesión con tu cuenta autorizada para consultar reportes y administrar el inventario.</p>
+      <div class="mt-4 grid gap-2"><input class="rounded-xl border p-3" type="email" placeholder="Correo supervisor" bind:value={adminEmail}/><input class="rounded-xl border p-3" type="password" placeholder="Contraseña" bind:value={adminPassword}/></div>
+      <button class="mt-3 rounded-xl bg-slate-900 px-4 py-3 font-bold text-white" onclick={()=>void login()}>Iniciar sesión supervisor</button>
+    </section>
+  {:else}
+  <div class="my-3 flex justify-end"><button class="rounded-lg bg-slate-200 px-3 py-2 text-sm font-semibold" onclick={()=>void supabase.auth.signOut()}>Cerrar sesión</button></div>
   <section class="my-5 grid grid-cols-2 gap-3">
     <div class="rounded-2xl bg-white p-5 shadow-sm"><div class="text-sm text-slate-500">Productos en reporte</div><div class="text-3xl font-black">{rows.length}</div></div>
     <div class="rounded-2xl bg-white p-5 shadow-sm"><div class="text-sm text-slate-500">Unidades contadas</div><div class="text-3xl font-black">{total}</div></div>
@@ -79,4 +97,5 @@
       <div class="mt-3 flex gap-2"><button class="rounded-xl bg-red-600 px-4 py-3 font-bold text-white disabled:opacity-40" disabled={resetPhrase!=='REINICIAR'} onclick={()=>void resetInventory()}>Confirmar reinicio</button><button class="rounded-xl bg-slate-200 px-4 py-3 font-bold" onclick={()=>confirmReset=false}>Cancelar</button></div>
     {/if}
   </section>
+  {/if}
 </main>

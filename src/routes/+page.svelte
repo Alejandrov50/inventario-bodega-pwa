@@ -7,6 +7,7 @@
   import { beep, vibrate, requestWakeLock } from '$lib/feedback';
 
   let operator = ''; let zone = ''; let identified = false;
+  let loginEmail = ''; let loginPassword = ''; let authUserId = ''; let authError = ''; let authLoading = false;
   let mode:'burst'|'quantity' = 'burst';
   let scannerOn = false; let video:HTMLVideoElement;
   let manualCode = ''; let quantity = '1'; let pendingCode = '';
@@ -19,26 +20,45 @@
   let lastSyncTimer:number|undefined;
 
   onMount(() => {
-    operator = localStorage.getItem('inv-operario') || '';
     zone = localStorage.getItem('inv-zona') || '';
-    identified = !!operator && !!zone;
-    void boot();
+    void (async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session) {
+        authUserId = session.user.id;
+        operator = String(session.user.user_metadata?.nombre || session.user.email || 'Operario');
+        identified = !!zone;
+        if (identified) void boot();
+      }
+    })();
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      authUserId = session?.user.id || '';
+      if (!session) { identified = false; operator = ''; }
+    });
     const online = () => void syncQueue(s=>status=s);
     window.addEventListener('online',online);
     lastSyncTimer = window.setInterval(()=>void syncQueue(s=>status=s),3000);
-    return () => { window.removeEventListener('online',online); if(lastSyncTimer) clearInterval(lastSyncTimer); stopScanner(); wakeLock?.release(); };
+    return () => { subscription.unsubscribe(); window.removeEventListener('online',online); if(lastSyncTimer) clearInterval(lastSyncTimer); stopScanner(); wakeLock?.release(); };
   });
   async function boot() {
     if (!identified) return;
     catalog = await loadCatalog();
-    const rows = await pendingEvents(); localTotal = rows.reduce((n,r)=>n+r.cantidad,0);
+    const rows = await pendingEvents(); localTotal = rows.filter(r=>r.usuario_id===authUserId).reduce((n,r)=>n+r.cantidad,0);
     void syncQueue(s=>status=s);
   }
-  function saveIdentity() {
-    if (!operator.trim() || !zone.trim()) return;
-    operator=operator.trim(); zone=zone.trim();
-    localStorage.setItem('inv-operario',operator); localStorage.setItem('inv-zona',zone);
-    identified=true; void boot();
+  async function loginOperator() {
+    authError = ''; authLoading = true;
+    const { data, error } = await supabase.auth.signInWithPassword({ email: loginEmail.trim(), password: loginPassword });
+    authLoading = false;
+    if (error || !data.session) { authError = error?.message || 'No se pudo iniciar sesión.'; return; }
+    if (!zone.trim()) { authError = 'Escribe tu pasillo o zona.'; await supabase.auth.signOut(); return; }
+    authUserId = data.session.user.id;
+    operator = String(data.session.user.user_metadata?.nombre || data.session.user.email || 'Operario');
+    zone = zone.trim(); localStorage.setItem('inv-zona', zone);
+    identified = true; void boot();
+  }
+  async function logoutOperator() {
+    if ((await pendingEvents()).some(row=>row.usuario_id===authUserId)) { alert('Hay conteos pendientes de esta cuenta. Conéctate y sincroniza antes de cerrar sesión.'); return; }
+    await supabase.auth.signOut(); identified = false; authUserId = ''; operator = '';
   }
   async function registerCode(raw:string, manual=false) {
     const code=raw.trim(); if(!code || !identified) return;
@@ -53,7 +73,7 @@
   }
   async function addCount(code:string, amount:number) {
     if(!Number.isInteger(amount)||amount<1||amount>100000) return;
-    const event:CountEvent={evento_id:crypto.randomUUID(),codigo_barras:code,cantidad:amount,operario,
+    const event:CountEvent={evento_id:crypto.randomUUID(),usuario_id:authUserId,codigo_barras:code,cantidad:amount,operario:operator,
       pasillo_zona:zone,creado_en:new Date().toISOString()};
     // UI optimista: el contador se actualiza antes de esperar a Supabase.
     currentCode=code; currentName=catalog.get(code)?.nombre || '⚠️ Producto no registrado';
@@ -118,18 +138,21 @@
     <section class="w-full max-w-md rounded-3xl bg-white p-6 shadow-xl">
       <div class="mb-5 text-3xl">📦</div><h1 class="text-2xl font-black">Iniciar conteo</h1>
       <p class="mt-2 text-slate-500">Identifícate una vez para comenzar a registrar productos.</p>
-      <label class="mt-6 block text-sm font-semibold">Nombre del operario</label>
-      <input class="mt-2 w-full rounded-xl border p-4 text-lg" bind:value={operator} placeholder="Ej. Carlos" autocomplete="name" />
+      <label class="mt-6 block text-sm font-semibold">Correo del operario</label>
+      <input type="email" class="mt-2 w-full rounded-xl border p-4 text-lg" bind:value={loginEmail} placeholder="operario@empresa.com" autocomplete="username" />
+      <label class="mt-4 block text-sm font-semibold">Contraseña</label>
+      <input type="password" class="mt-2 w-full rounded-xl border p-4 text-lg" bind:value={loginPassword} placeholder="Contraseña" autocomplete="current-password" />
       <label class="mt-4 block text-sm font-semibold">Pasillo / Zona</label>
       <input class="mt-2 w-full rounded-xl border p-4 text-lg" bind:value={zone} placeholder="Ej. A-03" />
-      <button class="mt-6 w-full rounded-xl bg-slate-900 p-4 font-bold text-white" onclick={saveIdentity}>Comenzar conteo</button>
+      {#if authError}<p class="mt-3 text-sm text-red-600">{authError}</p>{/if}
+      <button class="mt-6 w-full rounded-xl bg-slate-900 p-4 font-bold text-white" disabled={authLoading} onclick={() => void loginOperator()}>{authLoading ? 'Ingresando…' : 'Iniciar sesión y comenzar'}</button>
     </section>
   </main>
 {:else}
   <main class="mx-auto min-h-screen max-w-xl bg-slate-100 pb-8">
     <header class="sticky top-0 z-10 flex items-center justify-between bg-slate-900 px-4 py-3 text-white">
       <div><div class="font-black">INVENTARIO</div><div class="text-xs text-slate-300">{operator} · {zone}</div></div>
-      <a href="/reporte" class="rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold">Supervisor ↗</a>
+      <button class="rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold" onclick={() => void logoutOperator()}>Cerrar sesión</button>
     </header>
     <div class="p-4">
       <div class="mb-3 flex items-center justify-between text-xs font-semibold text-slate-600"><span>{statusLabel}</span><span>{localTotal} unidades en este dispositivo</span></div>
